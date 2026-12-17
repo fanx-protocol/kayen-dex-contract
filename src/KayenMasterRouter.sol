@@ -63,8 +63,8 @@ contract KayenMasterRouter is IKayenMasterRouter {
             wrappedTokenB,
             amountADesired * tokenAOffset,
             amountBDesired * tokenBOffset,
-            amountAMin,
-            amountBMin,
+            amountAMin * tokenAOffset,
+            amountBMin * tokenBOffset,
             to,
             deadline
         );
