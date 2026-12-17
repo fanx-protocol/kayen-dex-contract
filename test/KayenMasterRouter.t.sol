@@ -524,6 +524,64 @@ contract KayenMasterRouter_Test is Test {
         assertLt(amounts[0], 1 ether); // Ensure some ETH is returned
         assertEq(IERC20(wrappedTokenA).balanceOf(user0), 1); // Ensure all wrapped tokens are unwrapped
     }
+
+    function _seedPoolAndSkew(uint256 seed, uint256 skewIn) internal returns (address wrappedTokenA, address wrappedTokenB) {
+        tokenA.approve(address(masterRouter), type(uint256).max);
+        tokenB.approve(address(masterRouter), type(uint256).max);
+        masterRouter.wrapTokensAndaddLiquidity(address(tokenA), address(tokenB), seed, seed, 0, 0, address(this), block.timestamp);
+
+        wrappedTokenA = wrapperFactory.wrappedTokenFor(address(tokenA));
+        wrappedTokenB = wrapperFactory.wrappedTokenFor(address(tokenB));
+
+        if (skewIn > 0) {
+            // Front-run: push the pool ratio away from 1:1 before the victim's add lands.
+            address[] memory path = new address[](2);
+            path[0] = wrappedTokenA;
+            path[1] = wrappedTokenB;
+            masterRouter.swapExactTokensForTokens(address(tokenA), skewIn, 0, path, address(this), block.timestamp);
+        }
+    }
+
+    // amountAMin/amountBMin are documented as unwrapped units, so they must be scaled
+    // by decimalsOffset before being compared with the 18-decimal wrapped amounts.
+    function test_AddLiquidity_MinAmountsEnforcedInUnwrappedUnits() public {
+        _seedPoolAndSkew(1000, 500);
+
+        vm.startPrank(user0);
+        tokenA.approve(address(masterRouter), type(uint256).max);
+        tokenB.approve(address(masterRouter), type(uint256).max);
+
+        // Victim asks for at least 95 of each token (5% slippage). The skewed pool would only
+        // take ~44 B per 100 A, so the call must revert instead of filling at the moved price.
+        vm.expectRevert(IKayenRouter02.InsufficientBAmount.selector);
+        masterRouter.wrapTokensAndaddLiquidity(address(tokenA), address(tokenB), 100, 100, 95, 95, user0, block.timestamp);
+        vm.stopPrank();
+    }
+
+    function test_AddLiquidity_MinAmountsPassWhenPoolIsBalanced() public {
+        (address wrappedTokenA, address wrappedTokenB) = _seedPoolAndSkew(1000, 0);
+        address pairAddress = factory.getPair(wrappedTokenA, wrappedTokenB);
+
+        vm.startPrank(user0);
+        tokenA.approve(address(masterRouter), type(uint256).max);
+        tokenB.approve(address(masterRouter), type(uint256).max);
+        (uint256 amountA, uint256 amountB, uint256 liquidity) = masterRouter.wrapTokensAndaddLiquidity(
+            address(tokenA),
+            address(tokenB),
+            100,
+            100,
+            95,
+            95,
+            user0,
+            block.timestamp
+        );
+        vm.stopPrank();
+
+        assertEq(amountA, 100 * IChilizWrappedERC20(wrappedTokenA).getDecimalsOffset());
+        assertEq(amountB, 100 * IChilizWrappedERC20(wrappedTokenB).getDecimalsOffset());
+        assertGt(liquidity, 0);
+        assertEq(KayenPair(pairAddress).balanceOf(user0), liquidity);
+    }
 }
 
 // forge test --match-path test/KayenMasterRouter.t.sol -vvvv
